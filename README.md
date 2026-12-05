@@ -15,7 +15,7 @@ An unofficial **Model Context Protocol (MCP)** server wrapping the reverse-engin
   - Concurrency-safe proactive token refresh at 90% of token lifetime plus automatic single retry on HTTP 401/403.
   - Persistent local session storage (`~/.config/mcp-hive/session.json` with atomic `0600` file permissions). Plaintext user passwords are **never** written to disk.
 - **Complete Hive Home API Coverage (`src/mcp_hive/client.py`, `src/mcp_hive/server.py`)**
-  - **36 MCP Tools** across auth, overview/discovery, heating thermostats, TRVs, hot water, 7-day weekly schedules (with read-back verification), temperature history, holiday mode, smart plugs with live Wattage monitoring, warm/tuneable/RGB lights, motion & contact sensors, Hive Hubs & Hive Sense detectors, sensor event history, Hive Actions automations, local weather, and an authenticated raw Beekeeper escape hatch.
+  - **37 MCP Tools** across auth, overview/discovery, heating thermostats, TRVs, hot water, 7-day weekly schedules (with read-back verification), temperature history, holiday mode, smart plugs with live Wattage monitoring, warm/tuneable/RGB lights, motion & contact sensors, Hive Hubs & Hive Sense detectors, sensor event history, Hive Actions automations, local weather, and an authenticated raw Beekeeper escape hatch.
   - **Friendly name or UUID resolution**: pass `"Living Room"`, `"Hot Water"`, or `"Desk Plug"` instead of Hive UUIDs.
   - **5 MCP Resources** (`hive://status`, `hive://overview`, `hive://products`, `hive://devices`, `hive://actions`) and **2 MCP Prompts** (`hive_energy_audit`, `hive_leaving_home`).
   - **Dual MCP Transports**: `stdio` (default for local MCP hosts) and `streamable-http` (`/mcp`).
@@ -87,23 +87,44 @@ From any MCP client, call:
 
 ### Remote / Local Streamable HTTP
 
-Start the server:
+Start the Streamable HTTP server (SSE streaming enabled by default on `/mcp`, plus `GET /health`):
 
 ```bash
 .venv/bin/mcp-hive serve --transport streamable-http --host 127.0.0.1 --port 8000
 ```
 
-Then configure:
+For network/cloud deployments, you can protect `/mcp` with a Bearer token, enable stateless mode, or run directly via `uvicorn`:
+
+```bash
+# With Bearer auth + stateless mode
+.venv/bin/mcp-hive serve --transport streamable-http \
+  --host 0.0.0.0 --port 8000 \
+  --api-key "your-secret-token" \
+  --allowed-hosts "mcp.example.com:*" \
+  --stateless
+
+# Or directly with uvicorn ASGI factory (uses MCP_HIVE_* env vars)
+MCP_HIVE_API_KEY="your-secret-token" \
+  .venv/bin/uvicorn mcp_hive.server:create_streamable_http_app --factory --host 127.0.0.1 --port 8000
+```
+
+Supported Streamable HTTP environment variables: `MCP_HIVE_TRANSPORT`, `MCP_HIVE_HOST`, `MCP_HIVE_PORT`, `MCP_HIVE_PATH` (default `/mcp`), `MCP_HIVE_STATELESS`, `MCP_HIVE_JSON_RESPONSE`, `MCP_HIVE_API_KEY`, `MCP_HIVE_ALLOWED_HOSTS`, `MCP_HIVE_ALLOWED_ORIGINS`, `MCP_HIVE_LOG_LEVEL`.
+
+Configure in Antigravity (`~/.gemini/config/mcp_config.json`):
 
 ```json
 {
   "mcpServers": {
     "hive": {
-      "serverUrl": "http://127.0.0.1:8000/mcp"
+      "serverUrl": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer your-secret-token"
+      }
     }
   }
 }
 ```
+*(Omit `headers` if you did not set `--api-key` / `MCP_HIVE_API_KEY`.)*
 
 ---
 

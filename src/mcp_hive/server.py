@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
 from .client import HiveClient
@@ -963,4 +970,115 @@ def create_server(
             "Confirm with the user before making changes."
         )
 
+    # ==================================================================
+    # Health Route (Streamable HTTP / SSE)
+    # ==================================================================
+
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health_check(_request: Request) -> JSONResponse:
+        return JSONResponse(
+            {
+                "status": "ok",
+                "server": "mcp-hive",
+                "version": __version__,
+                "authenticated": hive.auth.state.has_tokens,
+            }
+        )
+
     return mcp
+
+
+class _BearerAuthMiddleware:
+    """ASGI middleware enforcing `Authorization: Bearer <api_key>` on HTTP MCP routes."""
+
+    def __init__(
+        self, app: ASGIApp, api_key: str, *, exempt_paths: frozenset[str] = frozenset({"/health"})
+    ):
+        self.app = app
+        self.api_key = api_key
+        self.exempt_paths = exempt_paths
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("path") in self.exempt_paths:
+            await self.app(scope, receive, send)
+            return
+
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        auth_header = headers.get(b"authorization", b"").decode("latin-1")
+        scheme, _, token = auth_header.partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(token, self.api_key):
+            resp = JSONResponse(
+                {
+                    "error": "Unauthorized",
+                    "message": "Valid Authorization: Bearer <token> header required.",
+                },
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            await resp(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+
+def create_streamable_http_app(
+    client: HiveClient | None = None,
+    *,
+    host: str | None = None,
+    streamable_http_path: str | None = None,
+    stateless_http: bool | None = None,
+    json_response: bool | None = None,
+    api_key: str | None = None,
+    allowed_hosts: list[str] | None = None,
+    allowed_origins: list[str] | None = None,
+    log_level: str | None = None,
+) -> ASGIApp:
+    """Build a Streamable HTTP ASGI app (usable directly with uvicorn `--factory`)."""
+    resolved_host = host or os.environ.get("MCP_HIVE_HOST", "127.0.0.1")
+    resolved_path = streamable_http_path or os.environ.get("MCP_HIVE_PATH", "/mcp")
+    resolved_stateless = (
+        stateless_http
+        if stateless_http is not None
+        else os.environ.get("MCP_HIVE_STATELESS", "").lower() in ("1", "true", "yes")
+    )
+    resolved_json = (
+        json_response
+        if json_response is not None
+        else os.environ.get("MCP_HIVE_JSON_RESPONSE", "").lower() in ("1", "true", "yes")
+    )
+    resolved_api_key = api_key if api_key is not None else os.environ.get("MCP_HIVE_API_KEY")
+    resolved_log_level = log_level or os.environ.get("MCP_HIVE_LOG_LEVEL", "INFO")
+
+    env_hosts = os.environ.get("MCP_HIVE_ALLOWED_HOSTS", "").strip()
+    hosts_list = (
+        allowed_hosts
+        if allowed_hosts is not None
+        else ([h.strip() for h in env_hosts.split(",") if h.strip()] if env_hosts else None)
+    )
+    env_origins = os.environ.get("MCP_HIVE_ALLOWED_ORIGINS", "").strip()
+    origins_list = (
+        allowed_origins
+        if allowed_origins is not None
+        else ([o.strip() for o in env_origins.split(",") if o.strip()] if env_origins else None)
+    )
+
+    transport_security: TransportSecuritySettings | None = None
+    if hosts_list or origins_list:
+        transport_security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts_list or ["127.0.0.1:*", "localhost:*", "[::1]:*"],
+            allowed_origins=origins_list
+            or ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+        )
+
+    mcp = create_server(client=client, log_level=resolved_log_level)
+    app: Starlette | ASGIApp = mcp.streamable_http_app(
+        streamable_http_path=resolved_path,
+        json_response=resolved_json,
+        stateless_http=resolved_stateless,
+        transport_security=transport_security,
+        host=resolved_host,
+    )
+    if resolved_api_key:
+        app = _BearerAuthMiddleware(app, resolved_api_key)
+    return app

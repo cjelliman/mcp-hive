@@ -7,12 +7,15 @@ import asyncio
 import getpass
 import json
 import logging
+import os
 import sys
 from collections.abc import Sequence
 
+import uvicorn
+
 from .auth import HiveAuthManager
 from .exceptions import HiveError
-from .server import create_server
+from .server import create_server, create_streamable_http_app
 
 
 def _configure_logging(level: str) -> None:
@@ -74,43 +77,75 @@ async def _cmd_logout(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_server_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "streamable-http", "sse"),
+        default=os.environ.get("MCP_HIVE_TRANSPORT", "stdio"),
+        help="MCP transport (default: stdio, or MCP_HIVE_TRANSPORT).",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("MCP_HIVE_HOST", "127.0.0.1"),
+        help="HTTP bind host (default: 127.0.0.1, or MCP_HIVE_HOST).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("MCP_HIVE_PORT", "8000")),
+        help="HTTP bind port (default: 8000, or MCP_HIVE_PORT).",
+    )
+    parser.add_argument(
+        "--path",
+        default=os.environ.get("MCP_HIVE_PATH", "/mcp"),
+        help="Streamable HTTP mount path (default: /mcp, or MCP_HIVE_PATH).",
+    )
+    parser.add_argument(
+        "--stateless",
+        action="store_true",
+        default=os.environ.get("MCP_HIVE_STATELESS", "").lower() in ("1", "true", "yes"),
+        help="Run Streamable HTTP in stateless mode (no Mcp-Session-Id required).",
+    )
+    parser.add_argument(
+        "--json-response",
+        action="store_true",
+        default=os.environ.get("MCP_HIVE_JSON_RESPONSE", "").lower() in ("1", "true", "yes"),
+        help="Return application/json instead of SSE text/event-stream over Streamable HTTP.",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help="Require Authorization: Bearer <key> on HTTP endpoints (or set MCP_HIVE_API_KEY).",
+    )
+    parser.add_argument(
+        "--allowed-hosts",
+        default=None,
+        help="Comma-separated allowed Host headers for DNS rebinding protection (e.g. 'mcp.example.com:*').",
+    )
+    parser.add_argument(
+        "--allowed-origins",
+        default=None,
+        help="Comma-separated allowed Origin headers for DNS rebinding protection.",
+    )
+    parser.add_argument(
+        "--log-level",
+        default=os.environ.get("MCP_HIVE_LOG_LEVEL", "WARNING"),
+        choices=("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"),
+        help="Logging level (written to stderr; default: WARNING).",
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcp-hive",
         description="Hive Home Energy & IoT MCP Server and authentication CLI.",
     )
-    parser.add_argument(
-        "--transport",
-        choices=("stdio", "streamable-http", "sse"),
-        default="stdio",
-        help="MCP transport when running the server directly (default: stdio).",
-    )
-    parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default: 127.0.0.1).")
-    parser.add_argument("--port", type=int, default=8000, help="HTTP bind port (default: 8000).")
-    parser.add_argument("--path", default="/mcp", help="Streamable HTTP path (default: /mcp).")
-    parser.add_argument(
-        "--log-level",
-        default="WARNING",
-        choices=("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"),
-        help="Logging level (written to stderr; default: WARNING).",
-    )
+    _add_server_args(parser)
 
     sub = parser.add_subparsers(dest="command")
 
     serve_p = sub.add_parser("serve", help="Run the Hive MCP server.")
-    serve_p.add_argument(
-        "--transport",
-        choices=("stdio", "streamable-http", "sse"),
-        default="stdio",
-    )
-    serve_p.add_argument("--host", default="127.0.0.1")
-    serve_p.add_argument("--port", type=int, default=8000)
-    serve_p.add_argument("--path", default="/mcp")
-    serve_p.add_argument(
-        "--log-level",
-        default="WARNING",
-        choices=("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"),
-    )
+    _add_server_args(serve_p)
 
     login_p = sub.add_parser(
         "login",
@@ -142,6 +177,13 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _parse_csv(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    items = [part.strip() for part in raw.split(",") if part.strip()]
+    return items or None
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -154,18 +196,28 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.command == "logout":
         sys.exit(asyncio.run(_cmd_logout(args)))
 
-    # Default / "serve" command: start MCP server.
-    server = create_server(log_level=args.log_level)
     if args.transport == "stdio":
+        server = create_server(log_level=args.log_level)
         server.run(transport="stdio")
     elif args.transport == "streamable-http":
-        server.run(
-            transport="streamable-http",
+        app = create_streamable_http_app(
+            host=args.host,
+            streamable_http_path=args.path,
+            stateless_http=args.stateless,
+            json_response=args.json_response,
+            api_key=args.api_key,
+            allowed_hosts=_parse_csv(args.allowed_hosts),
+            allowed_origins=_parse_csv(args.allowed_origins),
+            log_level=args.log_level,
+        )
+        uvicorn.run(
+            app,
             host=args.host,
             port=args.port,
-            streamable_http_path=args.path,
+            log_level=args.log_level.lower(),
         )
     else:
+        server = create_server(log_level=args.log_level)
         server.run(transport="sse", host=args.host, port=args.port)
 
 
