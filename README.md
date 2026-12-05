@@ -90,7 +90,7 @@ From any MCP client, call:
 Start the Streamable HTTP server (SSE streaming enabled by default on `/mcp`, plus `GET /health`):
 
 ```bash
-.venv/bin/mcp-hive serve --transport streamable-http --host 127.0.0.1 --port 8000
+.venv/bin/mcp-hive serve --transport streamable-http --host 127.0.0.1 --port 32677
 ```
 
 For network/cloud deployments, you can protect `/mcp` with a Bearer token, enable stateless mode, or run directly via `uvicorn`:
@@ -98,14 +98,14 @@ For network/cloud deployments, you can protect `/mcp` with a Bearer token, enabl
 ```bash
 # With Bearer auth + stateless mode
 .venv/bin/mcp-hive serve --transport streamable-http \
-  --host 0.0.0.0 --port 8000 \
+  --host 0.0.0.0 --port 32677 \
   --api-key "your-secret-token" \
   --allowed-hosts "mcp.example.com:*" \
   --stateless
 
 # Or directly with uvicorn ASGI factory (uses MCP_HIVE_* env vars)
 MCP_HIVE_API_KEY="your-secret-token" \
-  .venv/bin/uvicorn mcp_hive.server:create_streamable_http_app --factory --host 127.0.0.1 --port 8000
+  .venv/bin/uvicorn mcp_hive.server:create_streamable_http_app --factory --host 127.0.0.1 --port 32677
 ```
 
 Supported Streamable HTTP environment variables: `MCP_HIVE_TRANSPORT`, `MCP_HIVE_HOST`, `MCP_HIVE_PORT`, `MCP_HIVE_PATH` (default `/mcp`), `MCP_HIVE_STATELESS`, `MCP_HIVE_JSON_RESPONSE`, `MCP_HIVE_API_KEY`, `MCP_HIVE_ALLOWED_HOSTS`, `MCP_HIVE_ALLOWED_ORIGINS`, `MCP_HIVE_LOG_LEVEL`.
@@ -116,7 +116,7 @@ Configure in Antigravity (`~/.gemini/config/mcp_config.json`):
 {
   "mcpServers": {
     "hive": {
-      "serverUrl": "http://127.0.0.1:8000/mcp",
+      "serverUrl": "http://127.0.0.1:32677/mcp",
       "headers": {
         "Authorization": "Bearer your-secret-token"
       }

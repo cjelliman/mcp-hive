@@ -92,8 +92,8 @@ def _add_server_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("MCP_HIVE_PORT", "8000")),
-        help="HTTP bind port (default: 8000, or MCP_HIVE_PORT).",
+        default=int(os.environ.get("MCP_HIVE_PORT", "32677")),
+        help="HTTP bind port (default: 32677, or MCP_HIVE_PORT).",
     )
     parser.add_argument(
         "--path",
