@@ -1,0 +1,48 @@
+services:
+  mcp-hive:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mcp-hive:latest
+    container_name: mcp-hive
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${MCP_HIVE_PORT:-32677}:${MCP_HIVE_PORT:-32677}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MCP_HIVE_TRANSPORT: "${MCP_HIVE_TRANSPORT:-streamable-http}"
+      MCP_HIVE_HOST: "${MCP_HIVE_HOST:-0.0.0.0}"
+      MCP_HIVE_PORT: "${MCP_HIVE_PORT:-32677}"
+      MCP_HIVE_PATH: "${MCP_HIVE_PATH:-/mcp}"
+      MCP_HIVE_STATELESS: "${MCP_HIVE_STATELESS:-false}"
+      MCP_HIVE_JSON_RESPONSE: "${MCP_HIVE_JSON_RESPONSE:-false}"
+      MCP_HIVE_API_KEY: "${MCP_HIVE_API_KEY:-}"
+      MCP_HIVE_ALLOWED_HOSTS: "${MCP_HIVE_ALLOWED_HOSTS:-}"
+      MCP_HIVE_ALLOWED_ORIGINS: "${MCP_HIVE_ALLOWED_ORIGINS:-}"
+      MCP_HIVE_LOG_LEVEL: "${MCP_HIVE_LOG_LEVEL:-INFO}"
+      HIVE_SESSION_FILE: "/data/session.json"
+      HIVE_DEVICE_NAME: "${HIVE_DEVICE_NAME:-mcp-hive-docker}"
+      HIVE_API_BASE_URL: "${HIVE_API_BASE_URL:-https://beekeeper-uk.hivehome.com/1.0}"
+    volumes:
+      - mcp-hive-data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, urllib.request; port = os.environ.get('MCP_HIVE_PORT', '32677'); urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  mcp-hive-data:
+    driver: local

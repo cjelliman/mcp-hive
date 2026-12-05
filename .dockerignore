@@ -1,0 +1,16 @@
+.git/
+.gitignore
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+tests/
+.env
+.env.*
+!.env.example
+session.json
+.DS_Store

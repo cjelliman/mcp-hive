@@ -128,6 +128,30 @@ Configure in Antigravity (`~/.gemini/config/mcp_config.json`):
 
 ---
 
+## Docker & Docker Compose
+
+A production `Dockerfile`, `docker-compose.yml`, `.dockerignore`, and `.env.example` are included for running the Streamable HTTP server on port **`32677`** with persistent session storage (`/data/session.json`).
+
+```bash
+# 1. Optional: copy and customize environment variables (e.g., MCP_HIVE_API_KEY)
+cp .env.example .env
+
+# 2. Build the image
+docker compose build
+
+# 3. Authenticate interactively once (saves Cognito tokens + remembered device to the persistent volume)
+docker compose run --rm -it mcp-hive login
+
+# 4. Start the Streamable HTTP MCP server in the background
+docker compose up -d
+
+# 5. Verify health and session status
+curl http://127.0.0.1:32677/health
+docker compose run --rm mcp-hive status --verify-device
+```
+
+---
+
 ## MCP Tools Reference
 
 | Category | Tools |
