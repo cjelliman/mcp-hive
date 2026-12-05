@@ -1,1 +1,132 @@
-# MCP Hive
+# MCP Hive (`mcp-hive`)
+
+An unofficial **Model Context Protocol (MCP)** server wrapping the reverse-engineered **Hive Home** (Centrica / British Gas) Energy & IoT APIs, including full **AWS Cognito SRP-6a authentication**, **SMS 2FA**, **remembered-device registration**, and automatic token refresh.
+
+> **Disclaimer:** Hive Home does not publish an official public developer API. This server implements the community reverse-engineered Beekeeper (`beekeeper-uk.hivehome.com/1.0`), Weather (`weather.prod.bgchprod.info`), and AWS Cognito SSO (`sso.hivehome.com`) endpoints popularized by `Pyhass/Pyhive`. Use responsibly and at your own risk.
+
+---
+
+## Features
+
+- **Full AWS Cognito SRP-6a Authentication (`src/mcp_hive/srp.py`, `src/mcp_hive/auth.py`)**
+  - Dynamic SSO bootstrap from `https://sso.hivehome.com/` (discovers live Cognito User Pool ID, Public Client ID, and AWS region automatically).
+  - Handles `USER_SRP_AUTH` → `PASSWORD_VERIFIER`, interactive `SMS_MFA` 2FA challenges, and `DEVICE_SRP_AUTH` → `DEVICE_PASSWORD_VERIFIER`.
+  - Automatic **Cognito Trusted / Remembered Device** registration (`confirm_device` + `update_device_status`) so you don't get prompted for SMS 2FA repeatedly.
+  - Concurrency-safe proactive token refresh at 90% of token lifetime plus automatic single retry on HTTP 401/403.
+  - Persistent local session storage (`~/.config/mcp-hive/session.json` with atomic `0600` file permissions). Plaintext user passwords are **never** written to disk.
+- **Complete Hive Home API Coverage (`src/mcp_hive/client.py`, `src/mcp_hive/server.py`)**
+  - **36 MCP Tools** across auth, overview/discovery, heating thermostats, TRVs, hot water, 7-day weekly schedules (with read-back verification), temperature history, holiday mode, smart plugs with live Wattage monitoring, warm/tuneable/RGB lights, motion & contact sensors, Hive Hubs & Hive Sense detectors, sensor event history, Hive Actions automations, local weather, and an authenticated raw Beekeeper escape hatch.
+  - **Friendly name or UUID resolution**: pass `"Living Room"`, `"Hot Water"`, or `"Desk Plug"` instead of Hive UUIDs.
+  - **5 MCP Resources** (`hive://status`, `hive://overview`, `hive://products`, `hive://devices`, `hive://actions`) and **2 MCP Prompts** (`hive_energy_audit`, `hive_leaving_home`).
+  - **Dual MCP Transports**: `stdio` (default for local MCP hosts) and `streamable-http` (`/mcp`).
+
+---
+
+## Installation
+
+Requires Python 3.11+.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+```
+
+---
+
+## Authentication
+
+### Option 1: Terminal Login (Recommended)
+
+Run the interactive CLI once in your terminal so your Hive password never appears in chat or config files:
+
+```bash
+.venv/bin/mcp-hive login
+```
+
+This completes Cognito SRP login, prompts for your 6-digit SMS 2FA code if enabled, registers your machine as a remembered device, and saves tokens to `~/.config/mcp-hive/session.json` (`0600`).
+
+Check or clear your session anytime:
+
+```bash
+.venv/bin/mcp-hive status --verify-device
+.venv/bin/mcp-hive logout --forget-device
+```
+
+### Option 2: MCP Auth Tools
+
+From any MCP client, call:
+1. `hive_login` (using `username`/`password` or `HIVE_USERNAME`/`HIVE_PASSWORD` env vars)
+2. If Hive returns `SMS_MFA_REQUIRED`, call `hive_submit_2fa` with the 6-digit SMS code.
+
+### Option 3: Environment Variables
+
+| Variable | Description |
+| --- | --- |
+| `HIVE_USERNAME` / `HIVE_PASSWORD` | Optional credentials for headless auto-login or fallback re-login |
+| `HIVE_ID_TOKEN` / `HIVE_ACCESS_TOKEN` / `HIVE_REFRESH_TOKEN` | Optional pre-existing Cognito tokens |
+| `HIVE_SESSION_FILE` | Custom path for `session.json` (default: `~/.config/mcp-hive/session.json`) |
+| `HIVE_DEVICE_NAME` | Friendly device name registered in Cognito (default: `mcp-hive-<hostname>`) |
+| `HIVE_API_BASE_URL` | Override Beekeeper base URL (default: `https://beekeeper-uk.hivehome.com/1.0`) |
+
+---
+
+## Connecting to Antigravity (or Any MCP Client)
+
+### Local `stdio` (`~/.gemini/config/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "hive": {
+      "command": "/Users/chrisjelliman/AntiGravity/MCP Hive/.venv/bin/mcp-hive",
+      "args": ["serve", "--transport", "stdio"]
+    }
+  }
+}
+```
+
+### Remote / Local Streamable HTTP
+
+Start the server:
+
+```bash
+.venv/bin/mcp-hive serve --transport streamable-http --host 127.0.0.1 --port 8000
+```
+
+Then configure:
+
+```json
+{
+  "mcpServers": {
+    "hive": {
+      "serverUrl": "http://127.0.0.1:8000/mcp"
+    }
+  }
+}
+```
+
+---
+
+## MCP Tools Reference
+
+| Category | Tools |
+| --- | --- |
+| **Auth & Session** | `hive_auth_status`, `hive_login`, `hive_submit_2fa`, `hive_refresh_token`, `hive_set_tokens`, `hive_register_device`, `hive_forget_device`, `hive_logout` |
+| **Overview & Discovery** | `hive_get_overview`, `hive_list_products`, `hive_list_devices`, `hive_get_product`, `hive_set_node_state`, `hive_raw_api_request` |
+| **Heating & TRVs** | `hive_get_heating_status`, `hive_set_heating_temperature`, `hive_set_heating_mode`, `hive_boost_heating`, `hive_set_heat_on_demand`, `hive_get_temperature_history`, `hive_get_schedule`, `hive_set_schedule` |
+| **Hot Water** | `hive_get_hotwater_status`, `hive_set_hotwater_mode`, `hive_boost_hotwater` |
+| **Holiday Mode** | `hive_get_holiday_mode`, `hive_set_holiday_mode`, `hive_cancel_holiday_mode` |
+| **Smart Plugs & Power** | `hive_get_plugs`, `hive_set_plug_state` |
+| **Smart Lights** | `hive_get_lights`, `hive_set_light_state` |
+| **Sensors, Hubs & Events** | `hive_get_sensors_and_hubs`, `hive_get_sensor_events` |
+| **Actions (Automations)** | `hive_list_actions`, `hive_set_action_enabled` |
+| **Weather** | `hive_get_weather` |
+
+---
+
+## Development & Testing
+
+```bash
+.venv/bin/pytest -v
+.venv/bin/ruff check src tests
+```
